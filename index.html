@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>高级贪吃蛇网页版</title>
+    <style>
+        body { background: #f8f8f8; font-family: Arial, sans-serif; }
+        #gameCanvas { background: #fff; display: block; margin: 30px auto; border: 2px solid #333; }
+        #info { text-align: center; margin-top: 10px; }
+        #leaderboard { margin: 20px auto; width: 400px; background: #fff; border: 1px solid #ccc; padding: 10px; }
+        .btn { padding: 8px 16px; margin: 5px; font-size: 16px; }
+    </style>
+</head>
+<body>
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+    <div id="info"></div>
+    <div id="leaderboard" style="display:none;"></div>
+    <div style="text-align:center;">
+        <button class="btn" onclick="startGame()">开始游戏</button>
+        <button class="btn" onclick="showLeaderboard()">排行榜</button>
+        <button class="btn" onclick="resetGame()">重置</button>
+    </div>
+    <script>
+// 游戏参数
+const WIDTH = 800, HEIGHT = 600, GRID_SIZE = 20, GRID_WIDTH = WIDTH / GRID_SIZE, GRID_HEIGHT = HEIGHT / GRID_SIZE;
+const FPS = 10;
+const COLORS = {
+    WHITE: '#fff', BLACK: '#000', RED: '#f00', GREEN: '#0f0', BLUE: '#00f', YELLOW: '#ff0', PURPLE: '#800080', ORANGE: '#ffa500', GRAY: '#888'
+};
+const RANKS = [
+    {name: '青铜', min: 0, max: 100, color: '#cd7f32'},
+    {name: '白银', min: 101, max: 300, color: '#c0c0c0'},
+    {name: '黄金', min: 301, max: 600, color: '#ffd700'},
+    {name: '铂金', min: 601, max: 1000, color: '#e5e4e2'},
+    {name: '钻石', min: 1001, max: 1500, color: '#b9f2ff'},
+    {name: '大师', min: 1501, max: 2000, color: '#aa00ff'},
+    {name: '宗师', min: 2001, max: 3000, color: '#ff0000'},
+    {name: '王者', min: 3001, max: 99999, color: '#00008b'}
+];
+
+// 玩家数据
+let player = {
+    username: '玩家',
+    score: 0,
+    wins: 0,
+    losses: 0,
+    rank: RANKS[0],
+};
+let leaderboard = JSON.parse(localStorage.getItem('snake_leaderboard') || '[]');
+
+// 游戏状态
+let snake, foods, specialFoods, direction, alive, speedBoost, invincible, gameState, timer, frameCount;
+
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const infoDiv = document.getElementById('info');
+const leaderboardDiv = document.getElementById('leaderboard');
+
+function getRank(score) {
+    for (let r of RANKS) {
+        if (score >= r.min && score <= r.max) return r;
+    }
+    return RANKS[RANKS.length-1];
+}
+
+function resetGame() {
+    snake = [{x: Math.floor(GRID_WIDTH/4), y: Math.floor(GRID_HEIGHT/2)}];
+    direction = {x: 1, y: 0};
+    alive = true;
+    player.score = 0;
+    player.rank = getRank(player.score);
+    speedBoost = 0;
+    invincible = 0;
+    foods = [];
+    specialFoods = [];
+    for (let i=0; i<5; i++) foods.push(randomFood('normal'));
+    gameState = 'waiting';
+    frameCount = 0;
+    draw();
+    infoDiv.innerHTML = '按方向键移动，按空格开始';
+}
+
+function randomFood(type) {
+    let pos;
+    do {
+        pos = {x: Math.floor(Math.random()*GRID_WIDTH), y: Math.floor(Math.random()*GRID_HEIGHT)};
+    } while (snake.some(s=>s.x===pos.x&&s.y===pos.y));
+    let color = COLORS.RED;
+    if (type==='speed') color = COLORS.BLUE;
+    if (type==='grow') color = COLORS.PURPLE;
+    if (type==='invincible') color = COLORS.YELLOW;
+    return {x: pos.x, y: pos.y, type, color};
+}
+
+function startGame() {
+    if (!alive) resetGame();
+    gameState = 'playing';
+    infoDiv.innerHTML = '';
+    timer = setInterval(gameLoop, 1000/FPS);
+}
+
+function endGame() {
+    clearInterval(timer);
+    gameState = 'finished';
+    infoDiv.innerHTML = `<span style='color:red;font-size:24px;'>游戏结束！得分：${player.score}</span><br>按重置重新开始`;
+    updateLeaderboard();
+}
+
+function updateLeaderboard() {
+    leaderboard.push({username: player.username, score: player.score, rank: player.rank.name});
+    leaderboard.sort((a,b)=>b.score-a.score);
+    leaderboard = leaderboard.slice(0,10);
+    localStorage.setItem('snake_leaderboard', JSON.stringify(leaderboard));
+}
+
+function showLeaderboard() {
+    leaderboardDiv.style.display = 'block';
+    let html = `<h3>排行榜</h3><table style='width:100%;text-align:center;'><tr><th>排名</th><th>玩家名</th><th>分数</th><th>段位</th></tr>`;
+    leaderboard.forEach((p,i)=>{
+        html += `<tr><td>${i+1}</td><td>${p.username}</td><td>${p.score}</td><td style='color:${RANKS.find(r=>r.name===p.rank).color};'>${p.rank}</td></tr>`;
+    });
+    html += `</table><button class='btn' onclick='leaderboardDiv.style.display="none"'>关闭</button>`;
+    leaderboardDiv.innerHTML = html;
+}
+
+function gameLoop() {
+    frameCount++;
+    if (!alive) return endGame();
+    // 移动
+    let head = {x: (snake[0].x+direction.x+GRID_WIDTH)%GRID_WIDTH, y: (snake[0].y+direction.y+GRID_HEIGHT)%GRID_HEIGHT};
+    // 撞到自己
+    if (invincible<=0 && snake.some((s,i)=>i>0&&s.x===head.x&&s.y===head.y)) {
+        alive = false;
+        return endGame();
+    }
+    snake.unshift(head);
+    if (snake.length > 3 + Math.floor(player.score/10)) snake.pop();
+    // 吃食物
+    for (let i=foods.length-1; i>=0; i--) {
+        if (foods[i].x===head.x && foods[i].y===head.y) {
+            player.score += 10;
+            player.rank = getRank(player.score);
+            foods[i] = randomFood('normal');
+        }
+    }
+    // 吃特殊食物
+    for (let i=specialFoods.length-1; i>=0; i--) {
+        if (specialFoods[i].x===head.x && specialFoods[i].y===head.y) {
+            if (specialFoods[i].type==='speed') speedBoost = 50;
+            if (specialFoods[i].type==='grow') snake = snake.concat([head, head, head]);
+            if (specialFoods[i].type==='invincible') invincible = 100;
+            specialFoods.splice(i,1);
+        }
+    }
+    // 特殊食物生成
+    if (frameCount%100===0 && specialFoods.length<3 && Math.random()<0.3) {
+        let types = ['speed','grow','invincible'];
+        specialFoods.push(randomFood(types[Math.floor(Math.random()*types.length)]));
+    }
+    // 状态衰减
+    if (speedBoost>0) speedBoost--;
+    if (invincible>0) invincible--;
+    draw();
+}
+
+function draw() {
+    ctx.clearRect(0,0,WIDTH,HEIGHT);
+    // 网格
+    ctx.strokeStyle = COLORS.GRAY;
+    for (let x=0; x<WIDTH; x+=GRID_SIZE) ctx.strokeRect(x,0,GRID_SIZE,HEIGHT);
+    for (let y=0; y<HEIGHT; y+=GRID_SIZE) ctx.strokeRect(0,y,WIDTH,GRID_SIZE);
+    // 食物
+    foods.forEach(f=>{
+        ctx.fillStyle = f.color;
+        ctx.fillRect(f.x*GRID_SIZE, f.y*GRID_SIZE, GRID_SIZE, GRID_SIZE);
+        ctx.strokeStyle = COLORS.BLACK;
+        ctx.strokeRect(f.x*GRID_SIZE, f.y*GRID_SIZE, GRID_SIZE, GRID_SIZE);
+        ctx.fillStyle = COLORS.WHITE;
+        ctx.font = '12px Arial';
+        ctx.fillText(f.type==='normal'?'F':f.type[0].toUpperCase(), f.x*GRID_SIZE+5, f.y*GRID_SIZE+15);
+    });
+    // 特殊食物
+    specialFoods.forEach(f=>{
+        ctx.fillStyle = f.color;
+        ctx.fillRect(f.x*GRID_SIZE, f.y*GRID_SIZE, GRID_SIZE, GRID_SIZE);
+        ctx.strokeStyle = COLORS.BLACK;
+        ctx.strokeRect(f.x*GRID_SIZE, f.y*GRID_SIZE, GRID_SIZE, GRID_SIZE);
+        ctx.fillStyle = f.type==='invincible'?COLORS.BLACK:COLORS.WHITE;
+        ctx.font = '12px Arial';
+        ctx.fillText(f.type[0].toUpperCase(), f.x*GRID_SIZE+5, f.y*GRID_SIZE+15);
+    });
+    // 蛇
+    snake.forEach((s,i)=>{
+        ctx.fillStyle = i===0 ? COLORS.GREEN : COLORS.GREEN;
+        if (i===0 && invincible>0 && Math.floor(invincible/6)%2===0) ctx.fillStyle = COLORS.YELLOW;
+        ctx.fillRect(s.x*GRID_SIZE, s.y*GRID_SIZE, GRID_SIZE, GRID_SIZE);
+        ctx.strokeStyle = COLORS.BLACK;
+        ctx.strokeRect(s.x*GRID_SIZE, s.y*GRID_SIZE, GRID_SIZE, GRID_SIZE);
+        if (i===0) {
+            ctx.fillStyle = COLORS.BLACK;
+            ctx.font = '10px Arial';
+            ctx.fillText(player.username[0], s.x*GRID_SIZE+5, s.y*GRID_SIZE+10);
+        }
+    });
+    // 信息
+    ctx.fillStyle = COLORS.BLACK;
+    ctx.font = '20px Arial';
+    ctx.fillText(`分数: ${player.score}`, 10, 30);
+    ctx.fillStyle = player.rank.color;
+    ctx.fillText(`段位: ${player.rank.name}`, 10, 60);
+    if (speedBoost>0) {
+        ctx.fillStyle = COLORS.BLUE;
+        ctx.font = '14px Arial';
+        ctx.fillText(`加速: ${speedBoost}`, WIDTH-150, 70);
+    }
+    if (invincible>0) {
+        ctx.fillStyle = COLORS.YELLOW;
+        ctx.font = '14px Arial';
+        ctx.fillText(`无敌: ${invincible}`, WIDTH-150, 90);
+    }
+}
+
+// 键盘事件
+window.addEventListener('keydown', function(e){
+    if (gameState==='waiting' && e.code==='Space') startGame();
+    if (!alive) return;
+    if (e.code==='ArrowUp' && direction.y!==1) direction={x:0,y:-1};
+    if (e.code==='ArrowDown' && direction.y!==-1) direction={x:0,y:1};
+    if (e.code==='ArrowLeft' && direction.x!==1) direction={x:-1,y:0};
+    if (e.code==='ArrowRight' && direction.x!==-1) direction={x:1,y:0};
+});
+
+resetGame();
+    </script>
+</body>
+</html>
